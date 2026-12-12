@@ -104,13 +104,14 @@ const LOOPS: { id: LoopMode; label: string }[] = [
 ];
 
 // Square sprites first, then taller props (trees, houses) drawn whole and cut into tiles later.
-// ponytail: fixed presets, a width/height field if a size is missing
+// Any other size goes through "Personalizado…" (up to MAX_SIDE)
 const SIZES: [number, number][] = [[8, 8], [16, 16], [32, 32], [64, 64], [32, 48], [48, 64], [64, 96], [96, 128], [128, 128]];
 // The cut grid button cycles through these tile sizes (0 = off)
 const CUTS = [0, 16, 32, 8];
 const HISTORY_MAX = 100;
-// ponytail: whole-image snapshots per stroke and a full redraw per change, fine up to 256x256
-const MAX_SIDE = 256;
+// ponytail: whole-image snapshots per stroke and a full redraw per change, fine up to 512x512
+// (100 undo steps of a 512x512 frame = ~100 MB worst case; diff-based history if bigger sizes are needed)
+const MAX_SIDE = 512;
 // One checker cell per sprite pixel, so transparent areas still show the pixel size
 const CHECKER = "repeating-conic-gradient(#7d8294 0 25%, #9aa0b3 0 50%)";
 
@@ -158,6 +159,8 @@ export default function App() {
   const [symmetry, setSymmetry] = useState<Symmetry>("off");
   // The dialog on top of the editor, if any
   const [dialog, setDialog] = useState<"sheet" | "directions" | "tileset" | null>(null);
+  // Width/height fields of the custom "Novo" size, null = hidden
+  const [custom, setCustom] = useState<[number, number] | null>(null);
   const sym = SYMMETRIES.find((m) => m.id === symmetry)!;
   const [path, setPath] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -546,7 +549,7 @@ export default function App() {
     />
   );
   const name = path ? path.split(/[\\/]/).pop() : "sem título";
-  const bigScale = Math.max(2, Math.floor(128 / Math.max(w, h)));
+  const bigScale = Math.floor(128 / Math.max(w, h));
 
   return (
     <div className="flex h-full flex-col">
@@ -562,7 +565,9 @@ export default function App() {
           title="Novo desenho"
           className="h-7 rounded-md border bg-background px-2 text-sm"
           value=""
-          onChange={(e) => newImage(...SIZES[Number(e.target.value)])}
+          onChange={(e) =>
+            e.target.value === "custom" ? setCustom([w, h]) : newImage(...SIZES[Number(e.target.value)])
+          }
         >
           <option value="" disabled hidden>
             Novo…
@@ -572,7 +577,39 @@ export default function App() {
               {sw}x{sh}
             </option>
           ))}
+          <option value="custom">Personalizado…</option>
         </select>
+        {custom && (
+          <form
+            className="flex items-center gap-1 text-sm"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setCustom(null);
+              newImage(...custom);
+            }}
+          >
+            {custom.map((v, i) => (
+              <input
+                key={i}
+                type="number"
+                min={1}
+                max={MAX_SIDE}
+                required
+                autoFocus={i === 0}
+                aria-label={i ? "Altura" : "Largura"}
+                title={`${i ? "Altura" : "Largura"} (1 a ${MAX_SIDE})`}
+                className="h-7 w-16 rounded-md border bg-background px-2"
+                // Emptied while typing a new number: valueAsNumber is NaN, show the field empty
+                value={Number.isNaN(v) ? "" : v}
+                onChange={(e) => setCustom(i ? [custom[0], e.target.valueAsNumber] : [e.target.valueAsNumber, custom[1]])}
+                onKeyDown={(e) => e.key === "Escape" && setCustom(null)}
+              />
+            ))}
+            <Button type="submit" size="sm">
+              Criar
+            </Button>
+          </form>
+        )}
         <Button variant="ghost" size="sm" title="Juntar vários sprites numa spritesheet" onClick={() => setDialog("sheet")}>
           <Images />
           Spritesheet
@@ -743,12 +780,13 @@ export default function App() {
             </div>
             {/* Blue-gray background: shows if the sprite still reads at real size */}
             <div className="flex items-end gap-3 rounded-md bg-[#78a0c8] p-3">
-              <canvas ref={preview} width={w} height={h} className="[image-rendering:pixelated]" />
+              <canvas ref={preview} width={w} height={h} className="min-w-0 max-w-full [image-rendering:pixelated]" />
+              {/* Big sprites (scenes, backgrounds): the real-size one is already big, no 2x copy */}
               <canvas
                 ref={previewBig}
                 width={w}
                 height={h}
-                className="[image-rendering:pixelated]"
+                className={cn("[image-rendering:pixelated]", bigScale < 2 && "hidden")}
                 style={{ width: w * bigScale, height: h * bigScale }}
               />
             </div>
